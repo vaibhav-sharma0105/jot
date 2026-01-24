@@ -10,7 +10,7 @@ from src.database import (
     init_db, save_meeting, get_open_actions, mark_action_completed,
     get_meetings_this_week, get_total_open_items_count
 )
-from src.ai_engine import analyze_meeting, generate_agenda
+from src.ai_engine import analyze_meeting, generate_agenda, fetch_available_models
 from src.email_ingest import fetch_zoom_transcripts
 
 # Load environment variables
@@ -18,6 +18,8 @@ load_dotenv()
 
 # Page Config
 st.set_page_config(page_title="NeuralSync", page_icon="🧠", layout="wide")
+
+CONFIG_FILE = "user_config.json"
 
 # Initialize DB
 try:
@@ -30,15 +32,41 @@ st.sidebar.title("NeuralSync 🧠")
 page = st.sidebar.radio("Navigation", ["Action Center", "Ingest & Process", "Settings"])
 
 # --- AI Configuration Helper ---
-def get_llm_config():
-    if 'llm_provider' not in st.session_state:
-        st.session_state.llm_provider = 'google'
+def load_user_config():
+    if os.path.exists(CONFIG_FILE):
+        try:
+            with open(CONFIG_FILE, "r") as f:
+                return json.load(f)
+        except:
+            return {}
+    return {}
 
+def save_user_config(config):
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(config, f, indent=4)
+
+def initialize_session_state():
+    config = load_user_config()
+
+    if 'llm_provider' not in st.session_state:
+        st.session_state.llm_provider = config.get('provider', 'google')
+    if 'litellm_base_url' not in st.session_state:
+        st.session_state.litellm_base_url = config.get('litellm_base_url', 'http://localhost:4000')
+    if 'litellm_api_key' not in st.session_state:
+        st.session_state.litellm_api_key = config.get('litellm_api_key', 'sk-1234')
+    if 'litellm_model' not in st.session_state:
+        st.session_state.litellm_model = config.get('litellm_model', 'gpt-3.5-turbo')
+    if 'available_models' not in st.session_state:
+        st.session_state.available_models = []
+
+initialize_session_state()
+
+def get_llm_config():
     config = {'provider': st.session_state.llm_provider}
     if st.session_state.llm_provider == 'litellm':
-        config['base_url'] = st.session_state.get('litellm_base_url', '')
-        config['api_key'] = st.session_state.get('litellm_api_key', '')
-        config['model'] = st.session_state.get('litellm_model', 'gpt-3.5-turbo')
+        config['base_url'] = st.session_state.litellm_base_url
+        config['api_key'] = st.session_state.litellm_api_key
+        config['model'] = st.session_state.litellm_model
     return config
 
 # --- Page 1: Action Center ---
@@ -94,7 +122,7 @@ if page == "Action Center":
 elif page == "Ingest & Process":
     st.title("Ingest & Process 📥")
 
-    # Session State Initialization
+    # Session State Initialization (specific to this page)
     if 'fetched_emails' not in st.session_state:
         st.session_state.fetched_emails = []
     if 'selected_transcript' not in st.session_state:
@@ -212,15 +240,14 @@ elif page == "Settings":
     st.subheader("AI Provider")
 
     # Provider Selection
-    if 'llm_provider' not in st.session_state:
-        st.session_state.llm_provider = 'google'
-
     provider = st.radio(
         "Select Provider",
         options=['google', 'litellm'],
         index=0 if st.session_state.llm_provider == 'google' else 1,
-        format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)"
+        format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)",
+        key="provider_radio"
     )
+    # Update session state immediately on change
     st.session_state.llm_provider = provider
 
     st.divider()
@@ -231,14 +258,61 @@ elif page == "Settings":
     elif provider == 'litellm':
         st.warning("Using LiteLLM. Ensure the backend supports JSON Output if possible.")
 
-        # Initialize session state for litellm settings if not present
-        if 'litellm_base_url' not in st.session_state:
-            st.session_state.litellm_base_url = "http://localhost:4000"
-        if 'litellm_api_key' not in st.session_state:
-            st.session_state.litellm_api_key = "sk-1234"
-        if 'litellm_model' not in st.session_state:
-            st.session_state.litellm_model = "gpt-3.5-turbo"
+        # Inputs
+        col_base, col_key = st.columns(2)
+        with col_base:
+            new_base_url = st.text_input("Base URL", value=st.session_state.litellm_base_url, key='input_base_url')
+        with col_key:
+            new_api_key = st.text_input("API Key", value=st.session_state.litellm_api_key, type="password", key='input_api_key')
 
-        st.text_input("Base URL", key='litellm_base_url')
-        st.text_input("API Key", key='litellm_api_key', type="password")
-        st.text_input("Model Name", key='litellm_model', help="e.g. gpt-4, claude-3, or custom model name")
+        # Update session state with inputs
+        st.session_state.litellm_base_url = new_base_url
+        st.session_state.litellm_api_key = new_api_key
+
+        # Fetch Models Button
+        if st.button("Fetch Available Models"):
+            with st.spinner("Fetching models from base URL..."):
+                models = fetch_available_models(st.session_state.litellm_base_url, st.session_state.litellm_api_key)
+                if models:
+                    st.session_state.available_models = models
+                    st.success(f"Fetched {len(models)} models.")
+                else:
+                    st.error("Could not fetch models. Check URL/Key or ensure endpoint supports `/models`.")
+
+        # Model Selection
+        if st.session_state.available_models:
+            # If current model is not in list, add it or default to first
+            index = 0
+            if st.session_state.litellm_model in st.session_state.available_models:
+                index = st.session_state.available_models.index(st.session_state.litellm_model)
+
+            selected_model = st.selectbox(
+                "Select Model",
+                options=st.session_state.available_models,
+                index=index
+            )
+            st.session_state.litellm_model = selected_model
+        else:
+            # Fallback to text input
+            new_model = st.text_input(
+                "Model Name",
+                value=st.session_state.litellm_model,
+                help="e.g. gpt-4, claude-3, or custom model name"
+            )
+            st.session_state.litellm_model = new_model
+
+    st.divider()
+
+    # Save Button
+    if st.button("Save Settings"):
+        config_to_save = {
+            "provider": st.session_state.llm_provider,
+            "litellm_base_url": st.session_state.get('litellm_base_url', ''),
+            "litellm_api_key": st.session_state.get('litellm_api_key', ''),
+            "litellm_model": st.session_state.get('litellm_model', '')
+        }
+        try:
+            save_user_config(config_to_save)
+            st.success("Settings saved successfully! Configuration will persist on restart.")
+        except Exception as e:
+            st.error(f"Failed to save settings: {e}")

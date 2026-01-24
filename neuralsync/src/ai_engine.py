@@ -1,5 +1,6 @@
 import os
 import json
+import requests
 import google.generativeai as genai
 from dotenv import load_dotenv
 from litellm import completion
@@ -10,6 +11,37 @@ load_dotenv()
 api_key = os.environ.get("GOOGLE_API_KEY")
 if api_key:
     genai.configure(api_key=api_key)
+
+def fetch_available_models(base_url, api_key):
+    """
+    Fetches available models from an OpenAI-compatible endpoint.
+    """
+    if not base_url:
+        return []
+
+    # Ensure base_url doesn't end with slash
+    base_url = base_url.rstrip('/')
+
+    # Try generic OpenAI structure
+    url = f"{base_url}/models"
+    headers = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        response = requests.get(url, headers=headers, timeout=5)
+        if response.status_code == 200:
+            data = response.json()
+            # Standard OpenAI response has 'data' list of objects with 'id'
+            if 'data' in data:
+                return [model['id'] for model in data['data']]
+            return []
+        else:
+            print(f"Failed to fetch models: {response.status_code} - {response.text}")
+            return []
+    except Exception as e:
+        print(f"Error fetching models: {e}")
+        return []
 
 def analyze_meeting(transcript, open_actions_context, llm_config=None):
     """
