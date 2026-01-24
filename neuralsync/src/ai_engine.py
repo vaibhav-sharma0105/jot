@@ -2,32 +2,29 @@ import os
 import json
 import google.generativeai as genai
 from dotenv import load_dotenv
+from litellm import completion
 
 load_dotenv()
 
-# Configure the API key
+# Configure the API key for Google Native
 api_key = os.environ.get("GOOGLE_API_KEY")
 if api_key:
     genai.configure(api_key=api_key)
 
-def analyze_meeting(transcript, open_actions_context):
+def analyze_meeting(transcript, open_actions_context, llm_config=None):
     """
     Analyzes a meeting transcript to extract information and check status of open actions.
 
     Args:
         transcript (str): The raw meeting transcript.
         open_actions_context (list): List of dicts representing open action items.
+        llm_config (dict, optional): Configuration for LLM.
+                                     e.g. {'provider': 'litellm', 'model': '...', 'base_url': '...', 'api_key': '...'}
+                                     Defaults to Google Native if None or provider is 'google'.
 
     Returns:
         dict: JSON response from the model containing meeting summary, new actions, and resolved IDs.
     """
-
-    model = genai.GenerativeModel(
-        model_name="gemini-1.5-pro-latest",
-        generation_config={
-            "response_mime_type": "application/json"
-        }
-    )
 
     system_prompt = """You are a Technical Program Manager. You are processing a meeting transcript.
 
@@ -48,6 +45,8 @@ OUTPUT JSON SCHEMA:
     ],
     "resolved_action_ids": [Integer]
 }
+
+Ensure the output is strictly valid JSON.
 """
 
     user_message = f"""
@@ -58,38 +57,61 @@ OUTPUT JSON SCHEMA:
     {json.dumps(open_actions_context, default=str)}
     """
 
-    # We can combine system prompt and user message or use system_instruction if supported,
-    # but prepending system prompt to user message is a common pattern if system_instruction isn't strictly enforced by the library version.
-    # gemini-1.5-pro supports system_instruction.
+    provider = llm_config.get('provider', 'google') if llm_config else 'google'
 
-    model = genai.GenerativeModel(
-        model_name="gemini-1.5-pro-latest",
-        system_instruction=system_prompt,
-        generation_config={
-            "response_mime_type": "application/json"
-        }
-    )
+    if provider == 'google':
+        model = genai.GenerativeModel(
+            model_name="gemini-1.5-pro-latest",
+            system_instruction=system_prompt,
+            generation_config={
+                "response_mime_type": "application/json"
+            }
+        )
 
-    try:
-        response = model.generate_content(user_message)
-        return json.loads(response.text)
-    except Exception as e:
-        # Fallback or error handling
-        print(f"Error in AI processing: {e}")
-        # Return a safe empty structure or re-raise
-        return {
-            "meeting_title": "Error Processing Meeting",
-            "summary_markdown": f"An error occurred: {e}",
-            "new_actions": [],
-            "resolved_action_ids": []
-        }
+        try:
+            response = model.generate_content(user_message)
+            return json.loads(response.text)
+        except Exception as e:
+            print(f"Error in Google AI processing: {e}")
+            return _error_response(e)
 
-def generate_agenda(open_items):
+    elif provider == 'litellm':
+        try:
+            model_name = llm_config.get('model', 'gpt-3.5-turbo')
+            api_base = llm_config.get('base_url')
+            api_key = llm_config.get('api_key')
+
+            # LiteLLM call
+            response = completion(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message}
+                ],
+                api_base=api_base,
+                api_key=api_key,
+                response_format={"type": "json_object"}
+            )
+
+            content = response.choices[0].message.content
+            # Remove markdown code blocks if present
+            if content.startswith("```json"):
+                content = content[7:]
+            if content.endswith("```"):
+                content = content[:-3]
+
+            return json.loads(content)
+
+        except Exception as e:
+            print(f"Error in LiteLLM processing: {e}")
+            return _error_response(e)
+
+    return _error_response("Unknown provider")
+
+def generate_agenda(open_items, llm_config=None):
     """
     Generates an email-ready agenda summarizing open items.
     """
-    model = genai.GenerativeModel(model_name="gemini-1.5-pro-latest")
-
     prompt = f"""
     You are an efficient assistant.
     Summarize the following open action items into a professional, email-ready meeting agenda for the next meeting.
@@ -101,8 +123,39 @@ def generate_agenda(open_items):
     Output only the email body text.
     """
 
-    try:
-        response = model.generate_content(prompt)
-        return response.text
-    except Exception as e:
-        return f"Error generating agenda: {e}"
+    provider = llm_config.get('provider', 'google') if llm_config else 'google'
+
+    if provider == 'google':
+        model = genai.GenerativeModel(model_name="gemini-1.5-pro-latest")
+        try:
+            response = model.generate_content(prompt)
+            return response.text
+        except Exception as e:
+            return f"Error generating agenda: {e}"
+
+    elif provider == 'litellm':
+        try:
+            model_name = llm_config.get('model', 'gpt-3.5-turbo')
+            api_base = llm_config.get('base_url')
+            api_key = llm_config.get('api_key')
+
+            response = completion(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": "You are a helpful assistant."},
+                    {"role": "user", "content": prompt}
+                ],
+                api_base=api_base,
+                api_key=api_key
+            )
+            return response.choices[0].message.content
+        except Exception as e:
+            return f"Error generating agenda via LiteLLM: {e}"
+
+def _error_response(error):
+    return {
+        "meeting_title": "Error Processing Meeting",
+        "summary_markdown": f"An error occurred: {error}",
+        "new_actions": [],
+        "resolved_action_ids": []
+    }
