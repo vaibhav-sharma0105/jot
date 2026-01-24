@@ -166,11 +166,27 @@ def get_actions_paginated(limit=10, offset=0, search_query=None, filters=None, s
     conn.close()
     return {'actions': actions, 'total_count': total_count}
 
-def mark_action_completed(action_id):
-    """Updates the status of an action item to 'Completed'."""
+def update_action_status(action_id, status):
+    """Updates the status of an action item."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("UPDATE action_items SET status = 'Completed' WHERE id = ?", (action_id,))
+    cursor.execute("UPDATE action_items SET status = ? WHERE id = ?", (status, action_id))
+    conn.commit()
+    conn.close()
+
+def mark_action_completed(action_id):
+    """Wrapper for update_action_status for backward compatibility."""
+    update_action_status(action_id, 'Completed')
+
+def mark_action_open(action_id):
+    """Wrapper for update_action_status."""
+    update_action_status(action_id, 'New')
+
+def delete_action(action_id):
+    """Deletes an action item."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM action_items WHERE id = ?", (action_id,))
     conn.commit()
     conn.close()
 

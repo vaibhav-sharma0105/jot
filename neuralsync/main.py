@@ -6,8 +6,8 @@ from datetime import datetime
 
 # Import local modules
 from src.database import (
-    init_db, save_meeting, get_open_actions, mark_action_completed,
-    get_meetings_this_week, get_total_open_items_count,
+    init_db, save_meeting, get_open_actions, mark_action_completed, mark_action_open,
+    delete_action, get_meetings_this_week, get_total_open_items_count,
     update_action_item, get_all_projects, get_actions_paginated, get_meetings_paginated
 )
 from src.ai_engine import analyze_meeting, generate_agenda, fetch_available_models
@@ -58,6 +58,8 @@ def initialize_session_state():
         st.session_state.litellm_model = config.get('litellm_model', 'gpt-3.5-turbo')
     if 'available_models' not in st.session_state:
         st.session_state.available_models = []
+    if 'theme' not in st.session_state:
+        st.session_state.theme = 'System'
 
 initialize_session_state()
 
@@ -68,6 +70,58 @@ def get_llm_config():
         config['api_key'] = st.session_state.litellm_api_key
         config['model'] = st.session_state.litellm_model
     return config
+
+# --- Styles Injection ---
+def inject_custom_css():
+    # Basic clean styling
+    css = """
+    <style>
+    .stApp {
+        font-family: 'Inter', sans-serif;
+    }
+    .stContainer {
+        border-radius: 12px;
+        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    }
+    .action-card {
+        padding: 1rem;
+        background-color: var(--background-color);
+        border: 1px solid var(--text-color-20);
+        border-radius: 12px;
+        margin-bottom: 0.5rem;
+    }
+    </style>
+    """
+
+    # Theme overrides if manually selected (This is a best-effort injection)
+    if st.session_state.theme == 'Dark':
+        css += """
+        <style>
+        :root {
+            --primary-color: #bb86fc;
+            --background-color: #121212;
+            --secondary-background-color: #1e1e1e;
+            --text-color: #ffffff;
+            --font: sans-serif;
+        }
+        </style>
+        """
+    elif st.session_state.theme == 'Light':
+        css += """
+        <style>
+        :root {
+            --primary-color: #6200ee;
+            --background-color: #ffffff;
+            --secondary-background-color: #f0f2f6;
+            --text-color: #31333F;
+            --font: sans-serif;
+        }
+        </style>
+        """
+
+    st.markdown(css, unsafe_allow_html=True)
+
+inject_custom_css()
 
 # --- Page 1: Action Center ---
 if page == "Action Center":
@@ -133,52 +187,65 @@ if page == "Action Center":
         st.info("No action items match your filters.")
     else:
         for action in actions:
-            c1, c2, c3, c4 = st.columns([0.5, 4, 1.5, 1.5])
+            with st.container(border=True): # Use Streamlit container for card-like feel
+                c1, c2, c3, c4 = st.columns([0.5, 4, 1.5, 2])
 
-            with c1:
-                is_checked = action['status'] == 'Completed'
-                if st.checkbox("", value=is_checked, key=f"check_{action['id']}"):
-                    if not is_checked:
-                        mark_action_completed(action['id'])
-                        st.success("Completed!")
+                with c1:
+                    is_checked = action['status'] == 'Completed'
+                    # Checkbox logic: Detect toggle
+                    new_checked = st.checkbox("", value=is_checked, key=f"check_{action['id']}")
+                    if new_checked != is_checked:
+                        if new_checked:
+                            mark_action_completed(action['id'])
+                            st.toast(f"Task {action['id']} Completed!")
+                        else:
+                            mark_action_open(action['id'])
+                            st.toast(f"Task {action['id']} Re-opened!")
                         st.rerun()
 
-            with c2:
-                st.write(f"**{action['task_desc']}**")
-                tags_display = ""
-                try:
-                    t_list = json.loads(action['tags']) if action['tags'] else []
-                    if t_list: tags_display = f"🏷️ {', '.join(t_list)}"
-                except:
-                    tags_display = str(action['tags'])
-
-                st.caption(f"📁 {action['project']} | 👤 {action['assignee']} | {tags_display}")
-
-            with c3:
-                st.caption(f"Due: {action['due_date']}")
-
-            with c4:
-                with st.popover("Edit"):
-                    new_proj = st.text_input("Project", value=action['project'], key=f"proj_{action['id']}")
-                    new_assignee = st.text_input("Assignee", value=action['assignee'], key=f"asn_{action['id']}")
-
-                    current_tags_str = ""
+                with c2:
+                    st.write(f"**{action['task_desc']}**")
+                    tags_display = ""
                     try:
-                        t_l = json.loads(action['tags'])
-                        if t_l: current_tags_str = ", ".join(t_l)
+                        t_list = json.loads(action['tags']) if action['tags'] else []
+                        if t_list: tags_display = f"🏷️ {', '.join(t_list)}"
                     except:
-                        current_tags_str = str(action['tags'])
+                        tags_display = str(action['tags'])
 
-                    new_tags = st.text_input("Tags (comma sep)", value=current_tags_str, key=f"tag_{action['id']}")
+                    st.caption(f"📁 {action['project']} | 👤 {action['assignee']} | {tags_display}")
 
-                    if st.button("Save", key=f"save_{action['id']}"):
-                        t_list = [t.strip() for t in new_tags.split(",") if t.strip()]
-                        update_action_item(action['id'], {
-                            'project': new_proj,
-                            'assignee': new_assignee,
-                            'tags': json.dumps(t_list)
-                        })
-                        st.rerun()
+                with c3:
+                    st.caption(f"Due: {action['due_date']}")
+
+                with c4:
+                    col_edit, col_del = st.columns([2, 1])
+                    with col_edit:
+                        with st.popover("Edit"):
+                            new_proj = st.text_input("Project", value=action['project'], key=f"proj_{action['id']}")
+                            new_assignee = st.text_input("Assignee", value=action['assignee'], key=f"asn_{action['id']}")
+
+                            current_tags_str = ""
+                            try:
+                                t_l = json.loads(action['tags'])
+                                if t_l: current_tags_str = ", ".join(t_l)
+                            except:
+                                current_tags_str = str(action['tags'])
+
+                            new_tags = st.text_input("Tags (comma sep)", value=current_tags_str, key=f"tag_{action['id']}")
+
+                            if st.button("Save", key=f"save_{action['id']}"):
+                                t_list = [t.strip() for t in new_tags.split(",") if t.strip()]
+                                update_action_item(action['id'], {
+                                    'project': new_proj,
+                                    'assignee': new_assignee,
+                                    'tags': json.dumps(t_list)
+                                })
+                                st.rerun()
+                    with col_del:
+                        if st.button("🗑️", key=f"del_{action['id']}", help="Delete Task"):
+                            delete_action(action['id'])
+                            st.warning(f"Task {action['id']} deleted.")
+                            st.rerun()
 
     # Generator
     st.divider()
@@ -383,14 +450,7 @@ elif page == "Ingest & Process":
             if "actions_editor" not in st.session_state:
                 st.session_state.actions_editor = res.get("new_actions", [])
             else:
-                # If we just ran analysis, overwrite.
-                # Need a flag or check if result changed.
-                # Simplest: if res != stored_res, update. But res is mutable.
-                # We'll just trust that if analysis_result is present, we use it.
-                # But to allow adding rows, we need a stable list.
-                # Let's verify if the list matches the result.
                 pass
-                # Actually, simplest is to just use res['new_actions'] directly and modify it.
 
             new_actions = res.get("new_actions", [])
 
@@ -477,17 +537,32 @@ elif page == "Ingest & Process":
 elif page == "Settings":
     st.title("Settings ⚙️")
 
-    st.subheader("AI Provider")
+    col_ai, col_ui = st.columns(2)
 
-    # Provider Selection
-    provider = st.radio(
-        "Select Provider",
-        options=['google', 'litellm'],
-        index=0 if st.session_state.llm_provider == 'google' else 1,
-        format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)",
-        key="provider_radio"
-    )
-    st.session_state.llm_provider = provider
+    with col_ai:
+        st.subheader("AI Provider")
+
+        # Provider Selection
+        provider = st.radio(
+            "Select Provider",
+            options=['google', 'litellm'],
+            index=0 if st.session_state.llm_provider == 'google' else 1,
+            format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)",
+            key="provider_radio"
+        )
+        st.session_state.llm_provider = provider
+
+    with col_ui:
+        st.subheader("App Theme")
+        theme_choice = st.radio(
+            "Select Theme",
+            options=['System', 'Light', 'Dark'],
+            index=['System', 'Light', 'Dark'].index(st.session_state.theme),
+            key="theme_radio"
+        )
+        if theme_choice != st.session_state.theme:
+            st.session_state.theme = theme_choice
+            st.rerun() # Re-run to apply CSS injection
 
     st.divider()
 
@@ -545,7 +620,8 @@ elif page == "Settings":
             "provider": st.session_state.llm_provider,
             "litellm_base_url": st.session_state.get('litellm_base_url', ''),
             "litellm_api_key": st.session_state.get('litellm_api_key', ''),
-            "litellm_model": st.session_state.get('litellm_model', '')
+            "litellm_model": st.session_state.get('litellm_model', ''),
+            "theme": st.session_state.theme
         }
         try:
             save_user_config(config_to_save)
