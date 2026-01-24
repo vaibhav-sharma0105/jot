@@ -4,6 +4,7 @@ import requests
 import google.generativeai as genai
 from dotenv import load_dotenv
 from litellm import completion
+import re
 
 load_dotenv()
 
@@ -43,6 +44,24 @@ def fetch_available_models(base_url, api_key):
         print(f"Error fetching models: {e}")
         return []
 
+def clean_json_response(content):
+    """
+    Cleans the raw response content to ensure it is valid JSON.
+    Handles Markdown code blocks and whitespace.
+    """
+    content = content.strip()
+    # Remove markdown code blocks if present
+    if content.startswith("```json"):
+        content = content[7:]
+    elif content.startswith("```"):
+        content = content[3:]
+
+    if content.endswith("```"):
+        content = content[:-3]
+
+    content = content.strip()
+    return content
+
 def analyze_meeting(transcript, open_actions_context, llm_config=None):
     """
     Analyzes a meeting transcript to extract information and check status of open actions.
@@ -58,27 +77,36 @@ def analyze_meeting(transcript, open_actions_context, llm_config=None):
         dict: JSON response from the model containing meeting summary, new actions, and resolved IDs.
     """
 
-    system_prompt = """You are a Technical Program Manager. You are processing a meeting transcript.
+    system_prompt = """You are a Technical Program Manager processing a meeting transcript.
 
 INPUTS:
-    Current Transcript.
-    open_actions_context: A list of incomplete tasks from previous meetings.
+    1. Current Transcript.
+    2. open_actions_context: A list of incomplete tasks from previous meetings.
 
 LOGIC:
-    Context Check: If an item in open_actions_context is discussed and finished, add it to resolved_ids list.
-    Extraction: Extract NEW action items. Map 'Owner' to the person's first name.
+    - Context Check: If an item in open_actions_context is discussed and finished, add it to resolved_ids list.
+    - Extraction: Extract NEW action items. Map 'Owner' to the person's first name.
+    - Tags/Project: Identify relevant 'tags' (list of strings) and 'project' (string) for each action. If not clear, use 'General'.
+    - Assignee: Identify 'assignee' (string). If not clear, use 'Unassigned'.
 
 OUTPUT JSON SCHEMA:
 {
     "meeting_title": "String",
     "summary_markdown": "String (Bullet points)",
     "new_actions": [
-        {"task": "String", "owner": "String", "due_date": "YYYY-MM-DD"}
+        {
+            "task": "String",
+            "owner": "String",
+            "due_date": "YYYY-MM-DD",
+            "tags": ["String"],
+            "project": "String",
+            "assignee": "String"
+        }
     ],
     "resolved_action_ids": [Integer]
 }
 
-Ensure the output is strictly valid JSON.
+IMPORTANT: output ONLY valid JSON. Do not include any conversational text.
 """
 
     user_message = f"""
@@ -119,6 +147,7 @@ Ensure the output is strictly valid JSON.
                 extra_args["custom_llm_provider"] = "openai"
 
             # LiteLLM call
+            print(f"DEBUG: Calling LiteLLM with model={model_name}, base={api_base}")
             response = completion(
                 model=model_name,
                 messages=[
@@ -132,16 +161,14 @@ Ensure the output is strictly valid JSON.
             )
 
             content = response.choices[0].message.content
-            # Remove markdown code blocks if present
-            if content.startswith("```json"):
-                content = content[7:]
-            if content.endswith("```"):
-                content = content[:-3]
+            print(f"DEBUG: Raw response content: {content}")
 
-            return json.loads(content)
+            cleaned_content = clean_json_response(content)
+            return json.loads(cleaned_content)
 
         except Exception as e:
             print(f"Error in LiteLLM processing: {e}")
+            # Try to return a partial success if possible, or just error
             return _error_response(e)
 
     return _error_response("Unknown provider")
