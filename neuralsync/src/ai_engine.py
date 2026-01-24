@@ -113,6 +113,11 @@ Ensure the output is strictly valid JSON.
             api_base = llm_config.get('base_url')
             api_key = llm_config.get('api_key')
 
+            # Use extra arguments to help LiteLLM if base_url is provided
+            extra_args = {}
+            if api_base:
+                extra_args["custom_llm_provider"] = "openai"
+
             # LiteLLM call
             response = completion(
                 model=model_name,
@@ -122,7 +127,8 @@ Ensure the output is strictly valid JSON.
                 ],
                 api_base=api_base,
                 api_key=api_key,
-                response_format={"type": "json_object"}
+                response_format={"type": "json_object"},
+                **extra_args
             )
 
             content = response.choices[0].message.content
@@ -171,6 +177,11 @@ def generate_agenda(open_items, llm_config=None):
             api_base = llm_config.get('base_url')
             api_key = llm_config.get('api_key')
 
+            # Use extra arguments to help LiteLLM if base_url is provided
+            extra_args = {}
+            if api_base:
+                extra_args["custom_llm_provider"] = "openai"
+
             response = completion(
                 model=model_name,
                 messages=[
@@ -178,7 +189,8 @@ def generate_agenda(open_items, llm_config=None):
                     {"role": "user", "content": prompt}
                 ],
                 api_base=api_base,
-                api_key=api_key
+                api_key=api_key,
+                **extra_args
             )
             return response.choices[0].message.content
         except Exception as e:
