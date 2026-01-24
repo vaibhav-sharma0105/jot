@@ -59,8 +59,6 @@ def initialize_session_state():
         st.session_state.litellm_model = config.get('litellm_model', 'gpt-3.5-turbo')
     if 'available_models' not in st.session_state:
         st.session_state.available_models = []
-    if 'theme' not in st.session_state:
-        st.session_state.theme = config.get('theme', 'System')
 
 initialize_session_state()
 
@@ -74,68 +72,69 @@ def get_llm_config():
 
 # --- Styles Injection ---
 def inject_custom_css():
-    # Basic clean styling
-    base_css = """
+    # Modern Minimalist CSS leveraging Streamlit's variables
+    # We use var(--secondary-background-color) for cards which adapts to light/dark automatically.
+    css = """
     <style>
+    /* Global Clean Font */
     .stApp {
-        font-family: 'Inter', sans-serif;
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     }
+
+    /* Remove excessive top padding */
     .stMainBlockContainer {
         padding-top: 2rem !important;
+        padding-bottom: 2rem !important;
     }
-    .stContainer {
+
+    /* Modern Card Style for Containers */
+    /* Targeting border=True containers specifically */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: var(--secondary-background-color);
+        border: 1px solid rgba(128, 128, 128, 0.1);
+        border-radius: 16px;
+        padding: 20px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
+        border-color: var(--primary-color);
+    }
+
+    /* Metric Cards styling */
+    div[data-testid="stMetric"] {
+        background-color: var(--secondary-background-color);
         border-radius: 12px;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        padding: 15px;
+        border: 1px solid rgba(128, 128, 128, 0.1);
+        text-align: center;
     }
+
+    /* Expander styling */
     div[data-testid="stExpander"] {
         border-radius: 12px;
         border: 1px solid rgba(128, 128, 128, 0.2);
+        background-color: transparent;
     }
+
+    /* Button refinement */
     button[kind="secondary"] {
-        border-radius: 8px;
+        border-radius: 10px;
+        border: 1px solid rgba(128, 128, 128, 0.2);
+    }
+    button[kind="primary"] {
+        border-radius: 10px;
+    }
+
+    /* Input field polish */
+    .stTextInput input, .stSelectbox div[data-baseweb="select"] {
+        border-radius: 10px;
     }
     </style>
     """
-    st.markdown(textwrap.dedent(base_css), unsafe_allow_html=True)
-
-    # Theme overrides if manually selected (This is a best-effort injection)
-    # Note: Streamlit doesn't officially support dynamic theme switching via CSS variables for everything,
-    # but we can try to override background and text colors for the main app container.
-
-    theme_css = ""
-    if st.session_state.theme == 'Dark':
-        theme_css = """
-        <style>
-        .stApp {
-            background-color: #121212 !important;
-            color: #ffffff !important;
-        }
-        div[data-testid="stSidebar"] {
-            background-color: #1e1e1e !important;
-        }
-        .stMarkdown, .stText, h1, h2, h3, p {
-            color: #ffffff !important;
-        }
-        </style>
-        """
-    elif st.session_state.theme == 'Light':
-        theme_css = """
-        <style>
-        .stApp {
-            background-color: #ffffff !important;
-            color: #31333F !important;
-        }
-        div[data-testid="stSidebar"] {
-            background-color: #f0f2f6 !important;
-        }
-        .stMarkdown, .stText, h1, h2, h3, p {
-            color: #31333F !important;
-        }
-        </style>
-        """
-
-    if theme_css:
-        st.markdown(textwrap.dedent(theme_css), unsafe_allow_html=True)
+    st.markdown(textwrap.dedent(css), unsafe_allow_html=True)
 
 inject_custom_css()
 
@@ -144,6 +143,7 @@ if page == "Action Center":
     st.title("Action Center 🚀")
 
     # Metrics
+    # Wrap metrics in columns to let CSS style them
     col1, col2 = st.columns(2)
     with col1:
         st.metric("Total Open Items", get_total_open_items_count())
@@ -197,18 +197,19 @@ if page == "Action Center":
                 st.session_state.ac_page += 1
                 st.rerun()
 
-    st.divider()
+    st.markdown("<br>", unsafe_allow_html=True) # Spacer
 
     if not actions:
         st.info("No action items match your filters.")
     else:
         for action in actions:
-            with st.container(border=True): # Use Streamlit container for card-like feel
+            with st.container(border=True):
+                # Layout: Checkbox | Task Info | Due Date | Actions
                 c1, c2, c3, c4 = st.columns([0.5, 4, 1.5, 2])
 
                 with c1:
+                    # Vertical alignment hack using padding if needed, but native is usually fine
                     is_checked = action['status'] == 'Completed'
-                    # Checkbox logic: Detect toggle
                     new_checked = st.checkbox("", value=is_checked, key=f"check_{action['id']}")
                     if new_checked != is_checked:
                         if new_checked:
@@ -220,23 +221,36 @@ if page == "Action Center":
                         st.rerun()
 
                 with c2:
-                    st.write(f"**{action['task_desc']}**")
-                    tags_display = ""
-                    try:
-                        t_list = json.loads(action['tags']) if action['tags'] else []
-                        if t_list: tags_display = f"🏷️ {', '.join(t_list)}"
-                    except:
-                        tags_display = str(action['tags'])
+                    task_style = "text-decoration: line-through; opacity: 0.6;" if is_checked else "font-weight: 500;"
+                    st.markdown(f"<span style='{task_style}'>{action['task_desc']}</span>", unsafe_allow_html=True)
 
-                    st.caption(f"📁 {action['project']} | 👤 {action['assignee']} | {tags_display}")
+                    # Badges
+                    tags = []
+                    try:
+                        tags = json.loads(action['tags']) if action['tags'] else []
+                    except:
+                        pass
+
+                    badges_html = ""
+                    if action['project']:
+                        badges_html += f"<span style='background-color:rgba(128,128,128,0.2); padding:2px 8px; border-radius:10px; font-size:0.8em; margin-right:5px;'>📁 {action['project']}</span>"
+                    if action['assignee'] and action['assignee'] != 'Unassigned':
+                        badges_html += f"<span style='background-color:rgba(128,128,128,0.2); padding:2px 8px; border-radius:10px; font-size:0.8em; margin-right:5px;'>👤 {action['assignee']}</span>"
+                    for tag in tags:
+                        badges_html += f"<span style='background-color:rgba(128,128,128,0.2); padding:2px 8px; border-radius:10px; font-size:0.8em; margin-right:5px;'>🏷️ {tag}</span>"
+
+                    st.markdown(badges_html, unsafe_allow_html=True)
 
                 with c3:
-                    st.caption(f"Due: {action['due_date']}")
+                    if action['due_date']:
+                        st.caption(f"📅 {action['due_date']}")
+                    else:
+                        st.caption("")
 
                 with c4:
-                    col_edit, col_del = st.columns([2, 1])
+                    col_edit, col_del = st.columns([1, 1])
                     with col_edit:
-                        with st.popover("Edit"):
+                        with st.popover("✏️ Edit"):
                             new_proj = st.text_input("Project", value=action['project'], key=f"proj_{action['id']}")
                             new_assignee = st.text_input("Assignee", value=action['assignee'], key=f"asn_{action['id']}")
 
@@ -260,15 +274,12 @@ if page == "Action Center":
                     with col_del:
                         if st.button("🗑️", key=f"del_{action['id']}", help="Delete Task"):
                             delete_action(action['id'])
-                            st.warning(f"Task {action['id']} deleted.")
                             st.rerun()
 
     # Generator
     st.divider()
     st.subheader("Agenda Generator")
     if st.button("Generate Next Agenda"):
-        # We fetch ALL open items for agenda, ignoring pagination but respecting filters?
-        # Usually agenda is for all open items. Let's just fetch open items.
         all_open = get_open_actions()
         if not all_open:
             st.warning("No open items to generate an agenda from.")
@@ -290,7 +301,6 @@ elif page == "Project Hub":
         if selected_project:
             st.subheader(f"History: {selected_project}")
 
-            # Pagination for meetings
             if 'ph_page' not in st.session_state:
                 st.session_state.ph_page = 0
 
@@ -305,9 +315,11 @@ elif page == "Project Hub":
                 st.info("No meetings recorded for this project yet.")
             else:
                 for meeting in meetings:
-                    with st.expander(f"{meeting['date']} - {meeting['title']}"):
-                        st.markdown(meeting['summary_md'])
-                        if st.button("View Full Transcript", key=f"trans_{meeting['id']}"):
+                    with st.container(border=True):
+                        st.markdown(f"**{meeting['date']} - {meeting['title']}**")
+                        with st.expander("Summary", expanded=True):
+                            st.markdown(meeting['summary_md'])
+                        if st.button("View Transcript", key=f"trans_{meeting['id']}"):
                             st.text_area("Transcript", meeting['raw_transcript'], height=200)
 
                 # Controls
@@ -343,7 +355,7 @@ elif page == "Ingest & Process":
     if 'fetched_emails' not in st.session_state:
         st.session_state.fetched_emails = []
     if 'selected_transcript' not in st.session_state:
-        st.session_state.selected_transcript = None # Will hold dict with text, date, title
+        st.session_state.selected_transcript = None
     if 'analysis_result' not in st.session_state:
         st.session_state.analysis_result = None
 
@@ -368,9 +380,10 @@ elif page == "Ingest & Process":
         if st.session_state.fetched_emails:
             st.write("Select an Email:")
             for i, email_data in enumerate(st.session_state.fetched_emails):
-                with st.expander(f"{email_data['date']} - {email_data['subject']}"):
-                    st.text(email_data['transcript'][:500] + "...")
-                    if st.button("Select", key=f"select_{i}"):
+                with st.container(border=True):
+                    st.markdown(f"**{email_data['date']}** - {email_data['subject']}")
+                    st.caption(email_data['transcript'][:150] + "...")
+                    if st.button("Process", key=f"select_{i}"):
                         st.session_state.selected_transcript = {
                             "text": email_data['transcript'],
                             "date": email_data['date'],
@@ -439,30 +452,26 @@ elif page == "Ingest & Process":
             st.subheader("AI Analysis Result")
             res = st.session_state.analysis_result
 
-            # Debug view
             with st.expander("Debug: Raw Result"):
                 st.json(res)
 
-            col_meta1, col_meta2 = st.columns(2)
-            with col_meta1:
-                new_title = st.text_input("Meeting Title", value=res.get("meeting_title", transcript_data['title']))
-            with col_meta2:
-                # Default Project
-                project_suggestion = "General"
-                new_actions = res.get("new_actions", [])
-                if new_actions and 'project' in new_actions[0]:
-                    project_suggestion = new_actions[0]['project']
+            with st.container(border=True):
+                col_meta1, col_meta2 = st.columns(2)
+                with col_meta1:
+                    new_title = st.text_input("Meeting Title", value=res.get("meeting_title", transcript_data['title']))
+                with col_meta2:
+                    project_suggestion = "General"
+                    new_actions = res.get("new_actions", [])
+                    if new_actions and 'project' in new_actions[0]:
+                        project_suggestion = new_actions[0]['project']
+                    meeting_project = st.text_input("Project Scope", value=project_suggestion)
 
-                meeting_project = st.text_input("Project Scope", value=project_suggestion)
-
-            st.markdown("### Summary")
-            # Editable Summary
-            summary_content = st.text_area("Summary Markdown", value=res.get("summary_markdown", ""), height=200)
-            res["summary_markdown"] = summary_content # Update state
+                st.markdown("### Summary")
+                summary_content = st.text_area("Summary Markdown", value=res.get("summary_markdown", ""), height=200)
+                res["summary_markdown"] = summary_content
 
             st.markdown("### New Action Items")
 
-            # Initialize actions in session state if not done (to allow adding rows)
             if "actions_editor" not in st.session_state:
                 st.session_state.actions_editor = res.get("new_actions", [])
             else:
@@ -470,7 +479,6 @@ elif page == "Ingest & Process":
 
             new_actions = res.get("new_actions", [])
 
-            # Button to add row
             if st.button("Add Action Item"):
                 new_actions.append({
                     "task": "New Task",
@@ -508,17 +516,13 @@ elif page == "Ingest & Process":
                             "due_date": action.get('due_date')
                         })
 
-                # Update the result in session state
                 res['new_actions'] = updated_actions
 
             st.markdown("### Resolved Action IDs")
-            # Multiselect for resolved IDs
-            # Get all open actions to populate list
-            open_actions = get_open_actions() # This fetches ALL open items.
+            open_actions = get_open_actions()
             open_options = {a['id']: f"{a['id']}: {a['task_desc']}" for a in open_actions}
 
             current_resolved = res.get("resolved_action_ids", [])
-            # Filter valid IDs
             valid_resolved = [rid for rid in current_resolved if rid in open_options]
 
             selected_resolved = st.multiselect(
@@ -529,7 +533,7 @@ elif page == "Ingest & Process":
             )
             res['resolved_action_ids'] = selected_resolved
 
-            if st.button("Commit to DB"):
+            if st.button("Commit to DB", type="primary"):
                 try:
                     save_meeting(
                         date=transcript_data.get("date"),
@@ -553,32 +557,17 @@ elif page == "Ingest & Process":
 elif page == "Settings":
     st.title("Settings ⚙️")
 
-    col_ai, col_ui = st.columns(2)
+    st.subheader("AI Provider")
 
-    with col_ai:
-        st.subheader("AI Provider")
-
-        # Provider Selection
-        provider = st.radio(
-            "Select Provider",
-            options=['google', 'litellm'],
-            index=0 if st.session_state.llm_provider == 'google' else 1,
-            format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)",
-            key="provider_radio"
-        )
-        st.session_state.llm_provider = provider
-
-    with col_ui:
-        st.subheader("App Theme")
-        theme_choice = st.radio(
-            "Select Theme",
-            options=['System', 'Light', 'Dark'],
-            index=['System', 'Light', 'Dark'].index(st.session_state.theme),
-            key="theme_radio"
-        )
-        if theme_choice != st.session_state.theme:
-            st.session_state.theme = theme_choice
-            st.rerun() # Re-run to apply CSS injection
+    # Provider Selection
+    provider = st.radio(
+        "Select Provider",
+        options=['google', 'litellm'],
+        index=0 if st.session_state.llm_provider == 'google' else 1,
+        format_func=lambda x: "Google Gemini (Native)" if x == 'google' else "LiteLLM (Generic/Proxy)",
+        key="provider_radio"
+    )
+    st.session_state.llm_provider = provider
 
     st.divider()
 
@@ -631,13 +620,12 @@ elif page == "Settings":
     st.divider()
 
     # Save Button
-    if st.button("Save Settings"):
+    if st.button("Save Settings", type="primary"):
         config_to_save = {
             "provider": st.session_state.llm_provider,
             "litellm_base_url": st.session_state.get('litellm_base_url', ''),
             "litellm_api_key": st.session_state.get('litellm_api_key', ''),
-            "litellm_model": st.session_state.get('litellm_model', ''),
-            "theme": st.session_state.theme
+            "litellm_model": st.session_state.get('litellm_model', '')
         }
         try:
             save_user_config(config_to_save)
