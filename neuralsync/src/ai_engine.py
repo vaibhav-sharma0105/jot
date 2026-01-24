@@ -62,6 +62,32 @@ def clean_json_response(content):
     content = content.strip()
     return content
 
+def normalize_keys(data):
+    """
+    Recursively lowercases keys in a dictionary to handle LLM inconsistencies.
+    Also maps specific variations to expected keys.
+    """
+    if isinstance(data, list):
+        return [normalize_keys(item) for item in data]
+    elif isinstance(data, dict):
+        new_data = {}
+        for k, v in data.items():
+            new_key = k.lower().replace(" ", "_")
+            # Map specific variations if needed
+            if new_key == "summary":
+                new_key = "summary_markdown"
+            elif new_key == "title":
+                new_key = "meeting_title"
+            elif new_key == "actions":
+                new_key = "new_actions"
+            elif new_key == "resolved_ids":
+                new_key = "resolved_action_ids"
+
+            new_data[new_key] = normalize_keys(v)
+        return new_data
+    else:
+        return data
+
 def analyze_meeting(transcript, open_actions_context, llm_config=None):
     """
     Analyzes a meeting transcript to extract information and check status of open actions.
@@ -119,6 +145,8 @@ IMPORTANT: output ONLY valid JSON. Do not include any conversational text.
 
     provider = llm_config.get('provider', 'google') if llm_config else 'google'
 
+    response_dict = {}
+
     if provider == 'google':
         model = genai.GenerativeModel(
             model_name="gemini-1.5-pro-latest",
@@ -130,7 +158,7 @@ IMPORTANT: output ONLY valid JSON. Do not include any conversational text.
 
         try:
             response = model.generate_content(user_message)
-            return json.loads(response.text)
+            response_dict = json.loads(response.text)
         except Exception as e:
             print(f"Error in Google AI processing: {e}")
             return _error_response(e)
@@ -164,14 +192,17 @@ IMPORTANT: output ONLY valid JSON. Do not include any conversational text.
             print(f"DEBUG: Raw response content: {content}")
 
             cleaned_content = clean_json_response(content)
-            return json.loads(cleaned_content)
+            response_dict = json.loads(cleaned_content)
 
         except Exception as e:
             print(f"Error in LiteLLM processing: {e}")
             # Try to return a partial success if possible, or just error
             return _error_response(e)
+    else:
+        return _error_response("Unknown provider")
 
-    return _error_response("Unknown provider")
+    # Normalize keys before returning
+    return normalize_keys(response_dict)
 
 def generate_agenda(open_items, llm_config=None):
     """

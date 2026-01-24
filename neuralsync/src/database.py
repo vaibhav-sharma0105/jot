@@ -54,7 +54,6 @@ def init_db():
 def save_meeting(date, title, summary_md, raw_transcript, new_actions, resolved_ids=None, project="General"):
     """
     Saves a meeting and its new action items.
-    Also updates status of resolved action items.
     """
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -112,59 +111,60 @@ def save_meeting(date, title, summary_md, raw_transcript, new_actions, resolved_
 def get_open_actions(filters=None):
     """
     Returns action items with status != 'Completed'.
-    Optional filters dict: {'project': '...', 'assignee': '...', 'tag': '...'}
     """
-    conn = get_db_connection()
-    cursor = conn.cursor()
+    return get_actions_paginated(limit=1000, offset=0, search_query=None, filters=filters, status_filter='Open')['actions']
 
-    query = "SELECT * FROM action_items WHERE status != 'Completed'"
-    params = []
-
-    if filters:
-        if filters.get('project'):
-            query += " AND project = ?"
-            params.append(filters['project'])
-        if filters.get('assignee'):
-            query += " AND assignee = ?"
-            params.append(filters['assignee'])
-        if filters.get('tag'):
-            # simple substring match for JSON string tags
-            query += " AND tags LIKE ?"
-            params.append(f"%{filters['tag']}%")
-
-    cursor.execute(query, params)
-    actions = [dict(row) for row in cursor.fetchall()]
-    conn.close()
-    return actions
-
-def get_all_actions(filters=None):
+def get_actions_paginated(limit=10, offset=0, search_query=None, filters=None, status_filter='All'):
     """
-    Returns ALL action items (Open and Completed).
+    Returns paginated action items with total count.
+    status_filter: 'All', 'Open', 'Completed'
     """
     conn = get_db_connection()
     cursor = conn.cursor()
 
     query = "SELECT * FROM action_items WHERE 1=1"
+    count_query = "SELECT count(*) FROM action_items WHERE 1=1"
     params = []
 
-    if filters:
-        if filters.get('status'):
-            if filters['status'] == 'Open':
-                query += " AND status != 'Completed'"
-            elif filters['status'] == 'Completed':
-                query += " AND status = 'Completed'"
+    # Status Filter
+    if status_filter == 'Open':
+        query += " AND status != 'Completed'"
+        count_query += " AND status != 'Completed'"
+    elif status_filter == 'Completed':
+        query += " AND status = 'Completed'"
+        count_query += " AND status = 'Completed'"
 
-        if filters.get('project'):
+    # Metadata Filters
+    if filters:
+        if filters.get('project') and filters['project'] != 'All':
             query += " AND project = ?"
+            count_query += " AND project = ?"
             params.append(filters['project'])
         if filters.get('assignee'):
             query += " AND assignee = ?"
+            count_query += " AND assignee = ?"
             params.append(filters['assignee'])
+
+    # Search Query
+    if search_query:
+        query += " AND (task_desc LIKE ? OR tags LIKE ?)"
+        count_query += " AND (task_desc LIKE ? OR tags LIKE ?)"
+        like_query = f"%{search_query}%"
+        params.extend([like_query, like_query])
+
+    # Order and Limit
+    query += " ORDER BY id DESC LIMIT ? OFFSET ?"
+    count_params = list(params) # Copy for count query
+    params.extend([limit, offset])
 
     cursor.execute(query, params)
     actions = [dict(row) for row in cursor.fetchall()]
+
+    cursor.execute(count_query, count_params)
+    total_count = cursor.fetchone()[0]
+
     conn.close()
-    return actions
+    return {'actions': actions, 'total_count': total_count}
 
 def mark_action_completed(action_id):
     """Updates the status of an action item to 'Completed'."""
@@ -174,29 +174,42 @@ def mark_action_completed(action_id):
     conn.commit()
     conn.close()
 
-def get_recent_meetings(limit=5):
-    """Returns the most recent meetings."""
+def get_meetings_paginated(limit=5, offset=0, project_filter=None):
+    """Returns paginated meetings."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM meetings ORDER BY date DESC LIMIT ?", (limit,))
+
+    query = "SELECT * FROM meetings WHERE 1=1"
+    count_query = "SELECT count(*) FROM meetings WHERE 1=1"
+    params = []
+
+    if project_filter and project_filter != "All":
+        query += " AND project = ?"
+        count_query += " AND project = ?"
+        params.append(project_filter)
+
+    query += " ORDER BY date DESC LIMIT ? OFFSET ?"
+    count_params = list(params)
+    params.extend([limit, offset])
+
+    cursor.execute(query, params)
     meetings = [dict(row) for row in cursor.fetchall()]
+
+    cursor.execute(count_query, count_params)
+    total_count = cursor.fetchone()[0]
+
     conn.close()
-    return meetings
+    return {'meetings': meetings, 'total_count': total_count}
 
 def get_meetings_by_project(project_name):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT * FROM meetings WHERE project = ? ORDER BY date DESC", (project_name,))
-    meetings = [dict(row) for row in cursor.fetchall()]
-    conn.close()
-    return meetings
+    # Deprecated/Wrapper for paginated
+    return get_meetings_paginated(limit=100, project_filter=project_name)['meetings']
 
 def get_all_projects():
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("SELECT DISTINCT project FROM meetings")
     projects = [row['project'] for row in cursor.fetchall() if row['project']]
-    # Also fetch projects from action items just in case
     cursor.execute("SELECT DISTINCT project FROM action_items")
     ai_projects = [row['project'] for row in cursor.fetchall() if row['project']]
 

@@ -7,8 +7,8 @@ from datetime import datetime
 # Import local modules
 from src.database import (
     init_db, save_meeting, get_open_actions, mark_action_completed,
-    get_meetings_this_week, get_total_open_items_count, get_all_actions,
-    update_action_item, get_all_projects, get_meetings_by_project
+    get_meetings_this_week, get_total_open_items_count,
+    update_action_item, get_all_projects, get_actions_paginated, get_meetings_paginated
 )
 from src.ai_engine import analyze_meeting, generate_agenda, fetch_available_models
 from src.email_ingest import fetch_zoom_transcripts
@@ -82,50 +82,69 @@ if page == "Action Center":
 
     st.divider()
 
-    # Filtering
+    # Filtering & Search
     st.subheader("Filter Actions")
-    f_col1, f_col2, f_col3 = st.columns(3)
+    f_col1, f_col2, f_col3, f_col4 = st.columns(4)
     with f_col1:
-        f_status = st.selectbox("Status", ["Open", "Completed", "All"])
+        f_status = st.selectbox("Status", ["Open", "Completed", "All"], index=0)
     with f_col2:
-        # Fetch dynamic projects
         all_projects = get_all_projects()
         f_project = st.selectbox("Project", ["All"] + all_projects)
     with f_col3:
-        # Simple assignee text filter for now (or could be selectbox if we query distinct)
         f_assignee = st.text_input("Assignee (Exact Name)")
+    with f_col4:
+        f_search = st.text_input("Search Tasks/Tags")
 
     filters = {}
-    if f_status != "All":
-        filters['status'] = f_status
     if f_project != "All":
         filters['project'] = f_project
     if f_assignee:
         filters['assignee'] = f_assignee
 
-    # The Tracker
-    st.subheader("Task Tracker")
-    actions = get_all_actions(filters)
+    # Pagination
+    if 'ac_page' not in st.session_state:
+        st.session_state.ac_page = 0
+
+    limit = 10
+    offset = st.session_state.ac_page * limit
+
+    result = get_actions_paginated(limit=limit, offset=offset, search_query=f_search, filters=filters, status_filter=f_status)
+    actions = result['actions']
+    total_count = result['total_count']
+
+    # Pagination Controls
+    p_col1, p_col2, p_col3 = st.columns([1, 2, 1])
+    with p_col1:
+        if st.session_state.ac_page > 0:
+            if st.button("Previous"):
+                st.session_state.ac_page -= 1
+                st.rerun()
+    with p_col2:
+        st.caption(f"Showing {offset+1}-{min(offset+limit, total_count)} of {total_count}")
+    with p_col3:
+        if offset + limit < total_count:
+            if st.button("Next"):
+                st.session_state.ac_page += 1
+                st.rerun()
+
+    st.divider()
 
     if not actions:
         st.info("No action items match your filters.")
     else:
         for action in actions:
-            # Display logic
-            # Use different columns for display
-            c1, c2, c3, c4, c5 = st.columns([0.5, 4, 1.5, 1.5, 1.5])
+            c1, c2, c3, c4 = st.columns([0.5, 4, 1.5, 1.5])
 
             with c1:
                 is_checked = action['status'] == 'Completed'
                 if st.checkbox("", value=is_checked, key=f"check_{action['id']}"):
-                    if not is_checked: # Only trigger if changing from Open to Completed
+                    if not is_checked:
                         mark_action_completed(action['id'])
                         st.success("Completed!")
                         st.rerun()
 
             with c2:
                 st.write(f"**{action['task_desc']}**")
-                # Metadata line
                 tags_display = ""
                 try:
                     t_list = json.loads(action['tags']) if action['tags'] else []
@@ -139,11 +158,18 @@ if page == "Action Center":
                 st.caption(f"Due: {action['due_date']}")
 
             with c4:
-                # Edit functionality via expander or popover
                 with st.popover("Edit"):
                     new_proj = st.text_input("Project", value=action['project'], key=f"proj_{action['id']}")
                     new_assignee = st.text_input("Assignee", value=action['assignee'], key=f"asn_{action['id']}")
-                    new_tags = st.text_input("Tags (comma sep)", value=",".join(json.loads(action['tags'])) if action['tags'] and '[' in action['tags'] else "", key=f"tag_{action['id']}")
+
+                    current_tags_str = ""
+                    try:
+                        t_l = json.loads(action['tags'])
+                        if t_l: current_tags_str = ", ".join(t_l)
+                    except:
+                        current_tags_str = str(action['tags'])
+
+                    new_tags = st.text_input("Tags (comma sep)", value=current_tags_str, key=f"tag_{action['id']}")
 
                     if st.button("Save", key=f"save_{action['id']}"):
                         t_list = [t.strip() for t in new_tags.split(",") if t.strip()]
@@ -158,12 +184,14 @@ if page == "Action Center":
     st.divider()
     st.subheader("Agenda Generator")
     if st.button("Generate Next Agenda"):
-        open_items = [a for a in actions if a['status'] != 'Completed']
-        if not open_items:
-            st.warning("No open items (in current filter) to generate an agenda from.")
+        # We fetch ALL open items for agenda, ignoring pagination but respecting filters?
+        # Usually agenda is for all open items. Let's just fetch open items.
+        all_open = get_open_actions()
+        if not all_open:
+            st.warning("No open items to generate an agenda from.")
         else:
             with st.spinner("Drafting agenda..."):
-                agenda_text = generate_agenda(open_items, get_llm_config())
+                agenda_text = generate_agenda(all_open, get_llm_config())
                 st.text_area("Email Draft", value=agenda_text, height=300)
 
 # --- Page 2: Project Hub ---
@@ -171,22 +199,48 @@ elif page == "Project Hub":
     st.title("Project Hub 📂")
 
     all_projects = get_all_projects()
-    selected_project = st.selectbox("Select Project", all_projects)
+    if not all_projects:
+        st.info("No projects found.")
+    else:
+        selected_project = st.selectbox("Select Project", all_projects)
 
-    if selected_project:
-        st.subheader(f"History: {selected_project}")
+        if selected_project:
+            st.subheader(f"History: {selected_project}")
 
-        meetings = get_meetings_by_project(selected_project)
+            # Pagination for meetings
+            if 'ph_page' not in st.session_state:
+                st.session_state.ph_page = 0
 
-        if not meetings:
-            st.info("No meetings recorded for this project yet.")
-        else:
-            # Timeline view
-            for meeting in meetings:
-                with st.expander(f"{meeting['date']} - {meeting['title']}"):
-                    st.markdown(meeting['summary_md'])
-                    if st.button("View Full Transcript", key=f"trans_{meeting['id']}"):
-                        st.text_area("Transcript", meeting['raw_transcript'], height=200)
+            limit = 5
+            offset = st.session_state.ph_page * limit
+
+            m_result = get_meetings_paginated(limit=limit, offset=offset, project_filter=selected_project)
+            meetings = m_result['meetings']
+            total_count = m_result['total_count']
+
+            if not meetings:
+                st.info("No meetings recorded for this project yet.")
+            else:
+                for meeting in meetings:
+                    with st.expander(f"{meeting['date']} - {meeting['title']}"):
+                        st.markdown(meeting['summary_md'])
+                        if st.button("View Full Transcript", key=f"trans_{meeting['id']}"):
+                            st.text_area("Transcript", meeting['raw_transcript'], height=200)
+
+                # Controls
+                ph_c1, ph_c2, ph_c3 = st.columns([1, 2, 1])
+                with ph_c1:
+                    if st.session_state.ph_page > 0:
+                        if st.button("Previous"):
+                            st.session_state.ph_page -= 1
+                            st.rerun()
+                with ph_c2:
+                    st.caption(f"Showing {offset+1}-{min(offset+limit, total_count)} of {total_count}")
+                with ph_c3:
+                    if offset + limit < total_count:
+                        if st.button("Next"):
+                            st.session_state.ph_page += 1
+                            st.rerun()
 
 # --- Page 3: Ingest & Process ---
 elif page == "Ingest & Process":
@@ -251,9 +305,7 @@ elif page == "Ingest & Process":
                  # Check if JSON
                  if uploaded_file.name.endswith('.json'):
                      try:
-                         # Try to parse if it's structured, else just treat as text
                          json_content = json.loads(content)
-                         # If it's a simple list or dict, dump it back to string for analysis
                          content = json.dumps(json_content, indent=2)
                      except:
                          pass
@@ -304,13 +356,16 @@ elif page == "Ingest & Process":
             st.subheader("AI Analysis Result")
             res = st.session_state.analysis_result
 
+            # Debug view
+            with st.expander("Debug: Raw Result"):
+                st.json(res)
+
             col_meta1, col_meta2 = st.columns(2)
             with col_meta1:
                 new_title = st.text_input("Meeting Title", value=res.get("meeting_title", transcript_data['title']))
             with col_meta2:
-                # Default Project for the meeting
+                # Default Project
                 project_suggestion = "General"
-                # Try to infer from first action item if available
                 new_actions = res.get("new_actions", [])
                 if new_actions and 'project' in new_actions[0]:
                     project_suggestion = new_actions[0]['project']
@@ -318,24 +373,52 @@ elif page == "Ingest & Process":
                 meeting_project = st.text_input("Project Scope", value=project_suggestion)
 
             st.markdown("### Summary")
-            st.markdown(res.get("summary_markdown", ""))
+            # Editable Summary
+            summary_content = st.text_area("Summary Markdown", value=res.get("summary_markdown", ""), height=200)
+            res["summary_markdown"] = summary_content # Update state
 
             st.markdown("### New Action Items")
 
-            # Interactive Editor for Action Items
+            # Initialize actions in session state if not done (to allow adding rows)
+            if "actions_editor" not in st.session_state:
+                st.session_state.actions_editor = res.get("new_actions", [])
+            else:
+                # If we just ran analysis, overwrite.
+                # Need a flag or check if result changed.
+                # Simplest: if res != stored_res, update. But res is mutable.
+                # We'll just trust that if analysis_result is present, we use it.
+                # But to allow adding rows, we need a stable list.
+                # Let's verify if the list matches the result.
+                pass
+                # Actually, simplest is to just use res['new_actions'] directly and modify it.
+
+            new_actions = res.get("new_actions", [])
+
+            # Button to add row
+            if st.button("Add Action Item"):
+                new_actions.append({
+                    "task": "New Task",
+                    "owner": "Owner",
+                    "assignee": "Unassigned",
+                    "project": meeting_project,
+                    "tags": [],
+                    "due_date": ""
+                })
+
+            updated_actions = []
             if new_actions:
-                updated_actions = []
                 for idx, action in enumerate(new_actions):
                     with st.container(border=True):
-                        c1, c2, c3 = st.columns([3, 2, 2])
+                        c1, c2, c3, c4 = st.columns([0.2, 3, 2, 2])
                         with c1:
-                            t_desc = st.text_input(f"Task #{idx+1}", value=action.get('task'), key=f"t_desc_{idx}")
+                            st.write(f"#{idx+1}")
                         with c2:
-                            t_owner = st.text_input("Owner", value=action.get('owner'), key=f"t_own_{idx}")
-                            t_assignee = st.text_input("Assignee", value=action.get('assignee', 'Unassigned'), key=f"t_asn_{idx}")
+                            t_desc = st.text_input("Task", value=action.get('task', ''), key=f"t_desc_{idx}")
                         with c3:
+                            t_owner = st.text_input("Owner", value=action.get('owner', ''), key=f"t_own_{idx}")
+                            t_assignee = st.text_input("Assignee", value=action.get('assignee', 'Unassigned'), key=f"t_asn_{idx}")
+                        with c4:
                             t_project = st.text_input("Project", value=action.get('project', 'General'), key=f"t_prj_{idx}")
-                            # Tags as comma sep string
                             curr_tags = action.get('tags', [])
                             if isinstance(curr_tags, list): curr_tags = ", ".join(curr_tags)
                             t_tags = st.text_input("Tags", value=curr_tags, key=f"t_tag_{idx}")
@@ -349,11 +432,26 @@ elif page == "Ingest & Process":
                             "due_date": action.get('due_date')
                         })
 
-                # Replace the result's actions with updated ones for saving
+                # Update the result in session state
                 res['new_actions'] = updated_actions
 
             st.markdown("### Resolved Action IDs")
-            st.write(res.get("resolved_action_ids", []))
+            # Multiselect for resolved IDs
+            # Get all open actions to populate list
+            open_actions = get_open_actions() # This fetches ALL open items.
+            open_options = {a['id']: f"{a['id']}: {a['task_desc']}" for a in open_actions}
+
+            current_resolved = res.get("resolved_action_ids", [])
+            # Filter valid IDs
+            valid_resolved = [rid for rid in current_resolved if rid in open_options]
+
+            selected_resolved = st.multiselect(
+                "Select Resolved Actions",
+                options=list(open_options.keys()),
+                default=valid_resolved,
+                format_func=lambda x: open_options[x]
+            )
+            res['resolved_action_ids'] = selected_resolved
 
             if st.button("Commit to DB"):
                 try:
@@ -369,6 +467,8 @@ elif page == "Ingest & Process":
                     st.success("Meeting saved and actions updated successfully!")
                     st.session_state.selected_transcript = None
                     st.session_state.analysis_result = None
+                    if "actions_editor" in st.session_state:
+                        del st.session_state.actions_editor
                     st.rerun()
                 except Exception as e:
                     st.error(f"Error saving to DB: {e}")
