@@ -3,6 +3,7 @@ import os
 import json
 from dotenv import load_dotenv
 from datetime import datetime
+import textwrap
 
 # Import local modules
 from src.database import (
@@ -59,7 +60,7 @@ def initialize_session_state():
     if 'available_models' not in st.session_state:
         st.session_state.available_models = []
     if 'theme' not in st.session_state:
-        st.session_state.theme = 'System'
+        st.session_state.theme = config.get('theme', 'System')
 
 initialize_session_state()
 
@@ -74,52 +75,67 @@ def get_llm_config():
 # --- Styles Injection ---
 def inject_custom_css():
     # Basic clean styling
-    css = """
+    base_css = """
     <style>
     .stApp {
         font-family: 'Inter', sans-serif;
+    }
+    .stMainBlockContainer {
+        padding-top: 2rem !important;
     }
     .stContainer {
         border-radius: 12px;
         box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
     }
-    .action-card {
-        padding: 1rem;
-        background-color: var(--background-color);
-        border: 1px solid var(--text-color-20);
+    div[data-testid="stExpander"] {
         border-radius: 12px;
-        margin-bottom: 0.5rem;
+        border: 1px solid rgba(128, 128, 128, 0.2);
+    }
+    button[kind="secondary"] {
+        border-radius: 8px;
     }
     </style>
     """
+    st.markdown(textwrap.dedent(base_css), unsafe_allow_html=True)
 
     # Theme overrides if manually selected (This is a best-effort injection)
+    # Note: Streamlit doesn't officially support dynamic theme switching via CSS variables for everything,
+    # but we can try to override background and text colors for the main app container.
+
+    theme_css = ""
     if st.session_state.theme == 'Dark':
-        css += """
+        theme_css = """
         <style>
-        :root {
-            --primary-color: #bb86fc;
-            --background-color: #121212;
-            --secondary-background-color: #1e1e1e;
-            --text-color: #ffffff;
-            --font: sans-serif;
+        .stApp {
+            background-color: #121212 !important;
+            color: #ffffff !important;
+        }
+        div[data-testid="stSidebar"] {
+            background-color: #1e1e1e !important;
+        }
+        .stMarkdown, .stText, h1, h2, h3, p {
+            color: #ffffff !important;
         }
         </style>
         """
     elif st.session_state.theme == 'Light':
-        css += """
+        theme_css = """
         <style>
-        :root {
-            --primary-color: #6200ee;
-            --background-color: #ffffff;
-            --secondary-background-color: #f0f2f6;
-            --text-color: #31333F;
-            --font: sans-serif;
+        .stApp {
+            background-color: #ffffff !important;
+            color: #31333F !important;
+        }
+        div[data-testid="stSidebar"] {
+            background-color: #f0f2f6 !important;
+        }
+        .stMarkdown, .stText, h1, h2, h3, p {
+            color: #31333F !important;
         }
         </style>
         """
 
-    st.markdown(css, unsafe_allow_html=True)
+    if theme_css:
+        st.markdown(textwrap.dedent(theme_css), unsafe_allow_html=True)
 
 inject_custom_css()
 
