@@ -68,37 +68,36 @@ def save_meeting(date, title, summary_md, raw_transcript, new_actions, resolved_
 
         # Insert new action items
         if new_actions:
+            action_data = []
             for action in new_actions:
                 # Handle list of tags -> json string
                 tags = action.get('tags', [])
-                if isinstance(tags, list):
-                    tags_str = json.dumps(tags)
-                else:
-                    tags_str = str(tags)
+                tags_str = json.dumps(tags) if isinstance(tags, list) else str(tags)
 
-                cursor.execute(
-                    """INSERT INTO action_items
-                       (meeting_id, task_desc, owner, due_date, status, tags, project, assignee)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        meeting_id,
-                        action.get('task'),
-                        action.get('owner'),
-                        action.get('due_date'),
-                        'New',
-                        tags_str,
-                        action.get('project', 'General'),
-                        action.get('assignee', 'Unassigned')
-                    )
-                )
+                action_data.append((
+                    meeting_id,
+                    action.get('task'),
+                    action.get('owner'),
+                    action.get('due_date'),
+                    'New',
+                    tags_str,
+                    action.get('project', 'General'),
+                    action.get('assignee', 'Unassigned')
+                ))
+
+            cursor.executemany(
+                """INSERT INTO action_items
+                   (meeting_id, task_desc, owner, due_date, status, tags, project, assignee)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                action_data
+            )
 
         # Update resolved action items
         if resolved_ids:
-            for action_id in resolved_ids:
-                cursor.execute(
-                    "UPDATE action_items SET status = 'Completed' WHERE id = ?",
-                    (action_id,)
-                )
+            cursor.executemany(
+                "UPDATE action_items SET status = 'Completed' WHERE id = ?",
+                [(aid,) for aid in resolved_ids]
+            )
 
         conn.commit()
         return meeting_id
